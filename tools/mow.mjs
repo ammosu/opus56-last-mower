@@ -1,0 +1,25 @@
+// 割草專用鏡位：node tools/mow.mjs [--only a,b] [--out 夾]　約 10 秒。play 玩家視角｜deck 刀盤近景｜back 回頭看五道｜edge 邊界貼近｜stub 剛割與一分鐘後的茬｜road 露出的路面｜sp_* 不同植物割到一半
+import { open, noHMR } from './browser.mjs';
+import { mkdirSync } from 'node:fs';
+const A = process.argv, arg = (n, d) => { const i = A.indexOf('--' + n); return i > 0 ? A[i + 1] : d; }, out = arg('out', 'shots/mow'), only = arg('only')?.split(','), t0 = Date.now(); mkdirSync(out, { recursive: true });
+const b = await open();
+try {
+  const all = ['play', 'deck', 'back', 'edge', 'stub', 'road', 'sp_silver', 'sp_fern', 'sp_flower', 'sp_redtop', 'sp_ageratum', 'sp_taro', 'turn', 'soil', 'dusk', 'rain', 'dry', 'high'].filter(n => !only || only.includes(n)), Q = [...all];
+  await Promise.all([0, 1].slice(0, Math.min(2, all.length)).map(async () => {
+    const p = await (await b.newContext({ viewport: { width: 1600, height: 900 } })).newPage(); await noHMR(p); p.on('console', m => ['error', 'warning'].includes(m.type()) && console.log('console', m.text().slice(0, 300))); p.on('pageerror', e => console.log('pageerror', e.message));
+    await p.goto(`http://127.0.0.1:${process.env.PORT || 5228}/?manual=1`); await p.waitForFunction(() => window.__game?.ready, null, { timeout: 60000 });
+    while (Q.length) { const n = Q.shift(); const info = await p.evaluate(async n => {
+      const G = __game, S = G.sim, R = S.robot, PI = Math.PI, { noiseAt } = await import('/src/gfx/plants.js').catch(() => ({})); G.reset(); S.eco.tod = 10; document.querySelectorAll('body > div').forEach(e => e.style.display = 'none');
+      const run = (t, d) => { G.drv = d; for (let i = 0; i < t * 60; i++) G.step(1 / 60, false); }, line = (x, z0, z1) => { const s = Math.sign(z1 - z0); G.place(x, z0, s > 0 ? 0 : PI); let k = 0; G.drv = { mx: 0, mz: s, mow: true }; while ((z1 - R.z) * s > 0 && k++ < 1500) G.step(1 / 60, false); };
+      const cam = (p, t, fov = 50, focus = 3) => { G.view.free = { p: [p[0], S.W.terrain(p[0], p[2]) + p[1], p[2]], t: [t[0], S.W.terrain(t[0], t[2]) + t[1], t[2]], fov, focus, dof: .25, part: true }; };
+      if (n === 'play') { G.place(-2, 192, PI); run(2.6, { mx: 0, mz: -1, mow: true }); }
+      else if (n === 'deck') { G.place(-2, 192, PI); run(2.4, { mx: 0, mz: -1, mow: true }); cam([R.x + 1.15, .62, R.z - 1.75], [R.x - .05, .16, R.z - .62], 46, 1.6); }
+      else if (n === 'turn') { G.place(-2, 192, PI); run(1.6, { mx: 0, mz: -1, mow: true }); run(1.5, { mx: 1, mz: -.25, mow: true }); }
+      else if (n === 'dusk' || n === 'rain' || n === 'dry') { if (n === 'dusk') S.eco.tod = 17.7; if (n === 'dry') { S.eco.moist.fill(.06); S.eco.dust.fill(.6); S.eco.tod = 14; } if (n === 'rain') { S.eco.forceStorm = 1; for (let i = 0; i < 120; i++) S.eco.tick(.5, 0, 150, 0, 0, .5); } G.place(-2, 192, PI); run(2.6, { mx: 0, mz: -1, mow: true }); }
+      else if (n === 'soil' || n === 'high') { for (let i = 0; i < 6; i++) line(-150 + i * .95, i % 2 ? 140 : 154, i % 2 ? 154 : 140); G.drv = {}; n === 'soil' ? cam([-147.6, 1.5, 137.6], [-147.4, .1, 146], 52, 6) : cam([-140.5, 9, 136], [-147, 0, 147], 46, 14); }
+      else if (n === 'back' || n === 'edge' || n === 'stub' || n === 'road') { const x0 = -4; for (let i = 0; i < 5; i++) line(x0 + i * .95, i % 2 ? 176 : 190, i % 2 ? 190 : 176); if (n === 'back') { G.place(-1.2, 174.5, 0); cam([-2.4, 1.55, 172.4], [-2.2, .1, 183], 52, 7); } if (n === 'edge') cam([-1.5, .62, 180.4], [.55, .12, 183.2], 46, 2.4); if (n === 'road') cam([-2.6, 1.0, 181.4], [-2.2, 0, 183.2], 46, 2); if (n === 'stub') { S.time; run(58, {}); cam([-2.6, .55, 181.2], [-2.3, .02, 183], 46, 1.9); } G.drv = {}; }
+      else { const si = { silver: [.021, 0, 0], fern: null, flower: null, redtop: [.031, .13, 0], ageratum: [.057, .53, 3], taro: [.083, .37, 3] }[n.slice(3)], ch = { fern: 2, flower: 1 }[n.slice(3)]; let best = -9, bx = 0, bz = 0; const D = S.W.D, DN = Math.sqrt(D.length / 4), at = (x, z, c) => D[((z + 307.2) / 614.4 * DN | 0) * DN * 4 + ((x + 307.2) / 614.4 * DN | 0) * 4 + c] / 255; for (let z = -230; z < 235; z += 2.5) for (let x = -200; x < 200; x += 2.5) { let v = 0, ok = true; for (let k = -3; k <= 3 && ok; k++) { const d = at(x, z + k, 0); if (d < .28 || S.W.solidAt(x, z + k) || Math.abs(S.W.terrain(x, z + k) - S.W.terrain(x, z)) > .5) ok = false; v += si ? noiseAt(x * si[0] + si[1], (z + k) * si[0] + si[1], si[2]) : at(x, z + k, ch); if (n === 'sp_taro') v += .3 * at(x, z + k, 2); } if (ok && v > best) { best = v; bx = x; bz = z; } } G.place(bx, bz + 2.4, PI); run(1.55, { mx: 0, mz: -1, mow: true }); cam([R.x + 1.9, 1.35, R.z + 1.5], [R.x - .1, .3, R.z - .75], 50, 2.6); G.step(1 / 60); return `${n} (${bx},${bz}) 分數 ${(best / 7).toFixed(2)} 負載 ${R.load.toFixed(2)} 轉速 ${R.rpm.toFixed(2)} 速度 ${R.speed.toFixed(2)}`; }
+      G.step(1 / 60); return `${n} 負載 ${R.load.toFixed(2)} 轉速 ${R.rpm.toFixed(2)} 速度 ${R.speed.toFixed(2)}`; }, n);
+      await p.screenshot({ path: `${out}/${n}.jpg`, type: 'jpeg', quality: 90 }); console.log(info); }
+  }));
+} finally { await b.close(); console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s`); }

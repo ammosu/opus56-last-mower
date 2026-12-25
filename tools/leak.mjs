@@ -1,0 +1,18 @@
+// 漏記憶體：真的主迴圈跑著，自動玩家在城裡走，每一輪開關選單、怎麼玩、相片模式、換畫質、改視窗、重來。每輪強制回收後量，後半段不能再長。node tools/leak.mjs [輪數]
+import { open, noHMR } from './browser.mjs';
+const n = +(process.argv[2] || 12), t0 = Date.now(), b = await open(); let errs = 0, fail = 0; const say = (ok, t, d) => { if (!ok) fail++; console.log(`${ok ? '通過' : '失敗'}　記憶體　${t}　${d}`); };
+try {
+  const p = await (await b.newContext({ viewport: { width: 960, height: 540 } })).newPage(); await noHMR(p); p.on('console', m => { if (['error', 'warning'].includes(m.type()) && errs++ < 6) console.log('console', m.text().slice(0, 300)); }); p.on('pageerror', e => { errs++; console.log('pageerror', e.message); });
+  await p.goto(`http://127.0.0.1:${process.env.PORT || 5228}/?new=1&q=low&noauto=1`); await p.waitForFunction(() => window.__game?.ready, null, { timeout: 60000 }); await p.keyboard.press('KeyG'); const cd = await p.context().newCDPSession(p); await cd.send('HeapProfiler.enable'); const R = [];
+  await p.evaluate(() => { window.geoSet = () => { const all = new Set(); __game.view.scene.traverse(o => { if (o.geometry) all.add(o.geometry); for (const g of o.userData.geos || []) all.add(g); }); return all; }; window.orphans = () => __game.view.r.info.memory.geometries - [...geoSet()].filter(g => g._listeners?.dispose?.length).length; });
+  for (let i = 0; i < n; i++) {
+    await p.evaluate(async i => { const G = __game, w = ms => new Promise(r => setTimeout(r, ms)); if (i % 4 === 0) { G.reset(); G.sim.t = 20; G.cine.mode = null; G.view.free = null; } G.bot(i % 2 ? 'leaf' : 'comply'); G.run(25); for (let k = 0; k < 3; k++) { G.ui.menu(true); G.ui.how(); G.ui.menu(true); G.ui.menu(false); await w(20); G.ui.photo(true); await w(60); G.ui.photo(false); } G.cycleQuality(); await w(120); G.cycleQuality(); await w(60); G.cycleQuality(); G.sim.eco.forceStorm = i % 2; await w(500); }, i);
+    await p.setViewportSize(i % 2 ? { width: 960, height: 540 } : { width: 900, height: 600 }); await cd.send('HeapProfiler.collectGarbage'); const d = await cd.send('Memory.getDOMCounters'); R.push(await p.evaluate(d => { const m = __game.view.r.info; const all = geoSet(); return { all: all.size, orph: orphans(), js: performance.memory.usedJSHeapSize / 1e6, geo: m.memory.geometries, tex: m.memory.textures, prog: m.programs.length, dom: d.nodes, lis: d.jsEventListeners }; }, d));
+  }
+  const h = R.length / 2 | 0, a = R[h - 1], z = R.at(-1); for (const [k, t, tol] of [['js', 'JS 記憶體（MB）', 12], ['tex', '貼圖', 2], ['prog', '著色器', 2], ['dom', 'DOM 節點', 60], ['lis', '事件監聽', 12]]) say(z[k] - a[k] <= tol, t, `第 1／${h}／${n} 輪 ${[R[0], a, z].map(r => r[k].toFixed(0)).join('→')}（後半容許 +${tol}）`);
+  // 幾何看到才上傳，總數會慢慢長，不能拿來判斷；要看「已上傳、但場景裡沒有主人」的有幾份。最後故意漏 5 份，確認抓得到
+  say(z.orph <= a.orph, '沒有主人的幾何', `第 1／${h}／${n} 輪 ${[R[0], a, z].map(r => r.orph).join('→')}（已上傳 ${[R[0], a, z].map(r => r.geo).join('→')}，場景共 ${z.all} 份）`);
+  const o2 = await p.evaluate(async () => { const G = __game, V = G.view, k = V.robot, src = []; V.scene.traverse(o => { if (o.isMesh && o.visible && o.geometry && !o.geometry.isInstancedBufferGeometry && src.length < 1 && k.getObjectById(o.id)) src.push(o); }); G.paused = true; const add = []; for (let i = 0; i < 5; i++) { const m = new src[0].constructor(src[0].geometry.clone(), src[0].material); m.frustumCulled = false; m.layers.enableAll(); V.scene.add(m); add.push(m); } G.step(1 / 60); add.forEach(m => V.scene.remove(m)); G.step(1 / 60); return orphans(); }); say(o2 - z.orph === 5, '故意漏 5 份抓得到', `${z.orph}→${o2}`);
+  say(errs === 0, 'console', `錯誤與警告 ${errs}`);
+} catch (e) { fail++; console.log('失敗　中斷　' + e.message.slice(0, 300)); } finally { await b.close(); }
+console.log(`漏記憶體測試　失敗 ${fail}　${((Date.now() - t0) / 1000).toFixed(0)}s`); process.exitCode = fail ? 1 : 0;
